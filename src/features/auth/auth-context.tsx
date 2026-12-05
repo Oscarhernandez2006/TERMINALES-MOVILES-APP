@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { api, loadApiUrl, setAuthToken, setUnauthorizedHandler } from '@/lib/api';
+import { api, getApiUrl, loadApiUrl, setAuthToken, setUnauthorizedHandler } from '@/lib/api';
+import { detenerAvisos, iniciarAvisos } from '../../../modules/sigpro-avisos';
 import { storage } from '@/lib/storage';
 
 export interface AuthUser {
@@ -30,6 +31,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     await storage.remove(TOKEN_KEY);
+    detenerAvisos();
     setAuthToken(null);
     setUser(null);
   }, []);
@@ -49,6 +51,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAuthToken(token);
         const { data } = await api.get<AuthUser>('/auth/me');
         setUser(data);
+        void iniciarAvisos(getApiUrl(), token);
       } catch {
         await logout();
       } finally {
@@ -64,6 +67,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     await storage.set(TOKEN_KEY, data.accessToken);
     setAuthToken(data.accessToken);
+    void iniciarAvisos(getApiUrl(), data.accessToken);
     try {
       const me = await api.get<AuthUser>('/auth/me');
       setUser({ ...data.user, ...me.data });

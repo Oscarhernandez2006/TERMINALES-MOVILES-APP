@@ -15,7 +15,7 @@ interface Modulo {
 
 // Módulos de la terminal; se habilitan a medida que se construyan.
 const MODULOS: Modulo[] = [
-  { key: 'punteo', label: 'Punteo', descripcion: 'Verificar producto escaneando sus etiquetas', icon: ClipboardCheck, proximamente: true },
+  { key: 'punteo', label: 'Punteo', descripcion: 'Verificar las canastillas de las órdenes de inventario (OI)', icon: ClipboardCheck, ruta: '/punteo' },
   { key: 'picking', label: 'Picking', descripcion: 'Alistar despachos posta y traslados', icon: PackageSearch, ruta: '/picking' },
 ];
 

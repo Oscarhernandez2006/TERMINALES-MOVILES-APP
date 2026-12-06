@@ -108,7 +108,7 @@ function Punteo({ ordenId }: { ordenId: string }) {
     setLectura({ estado: 'procesando', codigo });
     try {
       if (!activaRef.current) throw new Error('La orden de inventario ya no está activa.');
-      if (!/^[1-9]\d{7}$/.test(codigo)) throw new Error('Código no válido: pistolea la etiqueta de la canastilla (8 dígitos).');
+      if (!/^[1-9]\d{7}$/.test(codigo)) throw new Error('Código no válido: pistolea la etiqueta de la canastilla o de un paquete (8 dígitos).');
       if (itemsRef.current.some((i) => i.codigo === codigo && i.estado === 'punteada')) {
         throw new Error(`La canastilla ${codigo} ya fue punteada.`);
       }

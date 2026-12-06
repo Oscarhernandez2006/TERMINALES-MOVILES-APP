@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, Keyboard as RNKeyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
@@ -42,7 +42,6 @@ function Punteo({ ordenId }: { ordenId: string }) {
   const cerrar = useCerrarPunteo(ordenId);
 
   const scanner = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const cola = useRef(Promise.resolve());
   const [escaneo, setEscaneo] = useState('');
   const [teclado, setTeclado] = useState(false);
   const [lectura, setLectura] = useState<Lectura | null>(null);
@@ -57,7 +56,16 @@ function Punteo({ ordenId }: { ordenId: string }) {
   const activa = o?.status === 'activo';
   const activaRef = useRef(true);
   activaRef.current = !o || activa;
-  const items = useMemo(() => o?.items ?? [], [o]);
+  // Punteos marcados al instante mientras el servidor confirma (codigo → hora).
+  const [locales, setLocales] = useState<Record<string, string>>({});
+  const localesRef = useRef(locales);
+  const items = useMemo(
+    () =>
+      (o?.items ?? []).map((i) =>
+        i.estado === 'pendiente' && locales[i.codigo] ? { ...i, estado: 'punteada' as const, punteadaAt: locales[i.codigo] } : i,
+      ),
+    [o, locales],
+  );
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const filas = useMemo(() => ordenarParaPuntear(items), [items]);
@@ -104,14 +112,47 @@ function Punteo({ ordenId }: { ordenId: string }) {
     }
   }
 
+  function marcarLocal(codigo: string, hora: string | null) {
+    const next = { ...localesRef.current };
+    if (hora) next[codigo] = hora;
+    else delete next[codigo];
+    localesRef.current = next;
+    setLocales(next);
+  }
+
+  function fallo(codigo: string, err: unknown) {
+    const mensaje = err instanceof Error && !('isAxiosError' in err) ? err.message : errorMessage(err, 'No se pudo puntear la etiqueta.');
+    setLectura({ estado: 'error', codigo, mensaje });
+    vibrar(Haptics.NotificationFeedbackType.Error);
+  }
+
   async function procesar(codigo: string) {
-    setLectura({ estado: 'procesando', codigo });
     try {
       if (!activaRef.current) throw new Error('La orden de inventario ya no está activa.');
       if (!/^[1-9]\d{7}$/.test(codigo)) throw new Error('Código no válido: pistolea la etiqueta de la canastilla (8 dígitos).');
-      if (itemsRef.current.some((i) => i.codigo === codigo && i.estado === 'punteada')) {
+      const enLista = itemsRef.current.find((i) => i.codigo === codigo);
+      if (localesRef.current[codigo] || enLista?.estado === 'punteada') {
         throw new Error(`La canastilla ${codigo} ya fue punteada.`);
       }
+      if (enLista?.estado === 'pendiente') {
+        // Canastilla de la lista: se marca ya y el servidor confirma en segundo plano.
+        marcarLocal(codigo, new Date().toISOString());
+        setLectura({
+          estado: 'ok',
+          codigo,
+          producto: enLista.productoNombre,
+          detalle: `Canastilla #${enLista.canastillaNumero} · ${enLista.unds} und · ${kg(enLista.netoKg)} kg`,
+        });
+        vibrar(Haptics.NotificationFeedbackType.Success);
+        puntear.mutateAsync(codigo).catch((err: unknown) => {
+          // 409: otro operario ya la punteó; queda en verde igual.
+          if ((err as { response?: { status?: number } }).response?.status === 409) return;
+          marcarLocal(codigo, null);
+          fallo(codigo, err);
+        });
+        return;
+      }
+      setLectura({ estado: 'procesando', codigo });
       const { item } = await puntear.mutateAsync(codigo);
       setLectura({
         estado: 'ok',
@@ -121,18 +162,16 @@ function Punteo({ ordenId }: { ordenId: string }) {
       });
       vibrar(Haptics.NotificationFeedbackType.Success);
     } catch (err) {
-      const mensaje = err instanceof Error && !('isAxiosError' in err) ? err.message : errorMessage(err, 'No se pudo puntear la etiqueta.');
-      setLectura({ estado: 'error', codigo, mensaje });
-      vibrar(Haptics.NotificationFeedbackType.Error);
+      fallo(codigo, err);
     }
   }
 
-  // Las lecturas se procesan en orden aunque el operario pistolee rápido.
+  // Cada lectura se procesa de inmediato, sin esperar la respuesta de la anterior.
   function onScan() {
     const codigo = escaneo.trim().toUpperCase();
     setEscaneo('');
     scanner.current?.focus();
-    if (codigo) cola.current = cola.current.then(() => procesar(codigo));
+    if (codigo) void procesar(codigo);
   }
 
   function confirmarCerrar() {
@@ -317,7 +356,7 @@ function Total({ label, valor, color }: { label: string; valor: number | string;
   );
 }
 
-function FilaCanastilla({ item }: { item: CanastillaPunteo }) {
+const FilaCanastilla = memo(function FilaCanastilla({ item }: { item: CanastillaPunteo }) {
   const punteada = item.estado === 'punteada';
   const salio = item.estado === 'salio';
   return (
@@ -344,7 +383,7 @@ function FilaCanastilla({ item }: { item: CanastillaPunteo }) {
       )}
     </View>
   );
-}
+});
 
 function Resultado({ lectura }: { lectura: Lectura }) {
   if (lectura.estado === 'procesando') {

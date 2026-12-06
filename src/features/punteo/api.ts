@@ -99,7 +99,8 @@ export function usePuntear(id: string) {
         };
       });
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: [KEY] }),
+    // Solo se refresca la lista de órdenes; el detalle lo trae el sondeo (recargarlo en cada lectura frena el punteo).
+    onSettled: () => qc.invalidateQueries({ queryKey: [KEY, 'activas'] }),
   });
 }
 

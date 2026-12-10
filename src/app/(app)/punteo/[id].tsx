@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, Keyboard as RNKeyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, FlatList, Keyboard as RNKeyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { CircleCheck, Keyboard, LoaderCircle, LockKeyhole, LogOut, ScanBarcode, TriangleAlert } from 'lucide-react-native';
@@ -26,6 +26,9 @@ type Lectura =
   | { estado: 'repetida'; item: CanastillaPunteo }
   | { estado: 'error'; codigo: string; mensaje: string };
 
+/** Códigos de etiqueta válidos: 8 dígitos (anteriores) u OP/OC + orden + estación + consecutivo (OP4130004, OP41C0003). Igual que la API. */
+const CODIGO_BARRAS_RE = /^(?:[1-9]\d{7}|O[PC]\d{1,7}[1-9]C?\d{4})$/;
+
 function vibrar(tipo: Haptics.NotificationFeedbackType) {
   if (Platform.OS !== 'web') void Haptics.notificationAsync(tipo);
 }
@@ -43,7 +46,9 @@ function Punteo({ ordenId }: { ordenId: string }) {
   const cerrar = useCerrarPunteo(ordenId);
 
   const scanner = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const [escaneo, setEscaneo] = useState('');
+  // El campo del lector no es controlado: cada tecla que "escribe" el lector no vuelve a
+  // dibujar la pantalla (20 lecturas × ~10 caracteres en segundos la frenaban).
+  const escaneoRef = useRef('');
   const [teclado, setTeclado] = useState(false);
   const [lectura, setLectura] = useState<Lectura | null>(null);
   const [vista, setVista] = useState<'punteo' | 'reporte'>('punteo');
@@ -129,7 +134,7 @@ function Punteo({ ordenId }: { ordenId: string }) {
   async function procesar(codigo: string) {
     try {
       if (!activaRef.current) throw new Error('La orden de inventario ya no está activa.');
-      if (!/^[1-9]\d{7}$/.test(codigo)) throw new Error('Código no válido: pistolea la etiqueta de la canastilla (8 dígitos).');
+      if (!CODIGO_BARRAS_RE.test(codigo)) throw new Error('Código no válido: pistolea la etiqueta de la canastilla o de un empaque.');
       const enLista = itemsRef.current.find((i) => i.codigo === codigo);
       if (enLista && (localesRef.current[codigo] || enLista.estado === 'punteada')) {
         // Ya estaba punteada: se muestra la misma etiqueta con el aviso, sin volver a marcarla.
@@ -161,9 +166,10 @@ function Punteo({ ordenId }: { ordenId: string }) {
   }
 
   // Cada lectura se procesa de inmediato, sin esperar la respuesta de la anterior.
-  function onScan() {
-    const codigo = escaneo.trim().toUpperCase();
-    setEscaneo('');
+  function onScan(e?: { nativeEvent?: { text?: string } }) {
+    const codigo = (e?.nativeEvent?.text ?? escaneoRef.current).trim().toUpperCase();
+    escaneoRef.current = '';
+    scanner.current?.clear();
     scanner.current?.focus();
     if (codigo) void procesar(codigo);
   }
@@ -254,8 +260,10 @@ function Punteo({ ordenId }: { ordenId: string }) {
               {/* Recibe lo que envía el lector (DataWedge en modo teclado, con Enter al final). */}
               <TextInput
                 ref={scanner}
-                value={escaneo}
-                onChangeText={setEscaneo}
+                defaultValue=""
+                onChangeText={(t) => {
+                  escaneoRef.current = t;
+                }}
                 onSubmitEditing={onScan}
                 onBlur={() => {
                   if (!dialogoRef.current && vistaRef.current === 'punteo') enfocarScanner();
@@ -263,7 +271,9 @@ function Punteo({ ordenId }: { ordenId: string }) {
                 autoFocus
                 submitBehavior="submit"
                 showSoftInputOnFocus={teclado}
-                keyboardType="number-pad"
+                autoCapitalize="characters"
+                autoCorrect={false}
+                spellCheck={false}
                 returnKeyType="done"
                 placeholder="Pistolea la etiqueta de la canastilla"
                 placeholderTextColor={colors.mutedForeground}
@@ -509,6 +519,8 @@ function Barras({ codigo }: { codigo: string }) {
   );
 }
 
+type FilaReporte = { tipo: 'seccion'; id: string; titulo: string } | { tipo: 'vacio'; id: string; texto: string } | { tipo: 'canastilla'; id: string; item: CanastillaPunteo };
+
 function Reporte({
   items,
   resumen,
@@ -527,57 +539,70 @@ function Reporte({
   onCerrar: () => void;
 }) {
   const porProducto = useMemo(() => punteoPorProducto(items), [items]);
-  const faltantes = useMemo(() => ordenarParaPuntear(items).filter((i) => i.estado === 'pendiente'), [items]);
-  const salieron = useMemo(() => items.filter((i) => i.estado === 'salio'), [items]);
+  // Las canastillas van en una lista virtualizada: con cientos de faltantes, dibujarlas todas de
+  // una vez (ScrollView + map) tardaba varios segundos al abrir la pestaña.
+  const filas = useMemo<FilaReporte[]>(() => {
+    const faltantes = ordenarParaPuntear(items).filter((i) => i.estado === 'pendiente');
+    const salieron = items.filter((i) => i.estado === 'salio');
+    const out: FilaReporte[] = [{ tipo: 'seccion', id: 'faltantes', titulo: `Canastillas faltantes (${faltantes.length})` }];
+    if (faltantes.length) out.push(...faltantes.map((i) => ({ tipo: 'canastilla' as const, id: i.id, item: i })));
+    else out.push({ tipo: 'vacio', id: 'sin-faltantes', texto: resumen.total ? 'No falta ninguna canastilla.' : 'Sin canastillas.' });
+    if (salieron.length) {
+      out.push({ tipo: 'seccion', id: 'salieron', titulo: `Salieron del inventario (${salieron.length})` });
+      out.push(...salieron.map((i) => ({ tipo: 'canastilla' as const, id: `salio-${i.id}`, item: i })));
+    }
+    return out;
+  }, [items, resumen.total]);
+
+  const encabezado = (
+    <>
+      <Seccion titulo="Resumen" />
+      <Dato label="Canastillas esperadas" valor={`${resumen.total}`} />
+      <Dato label="Punteadas" valor={`${resumen.punteadas}`} color={colors.success} />
+      <Dato label="Faltan por puntear" valor={`${resumen.faltan}`} color={resumen.faltan ? colors.destructive : colors.success} />
+      {resumen.salieron > 0 && <Dato label="Salieron (despacho / traslado)" valor={`${resumen.salieron}`} />}
+      <Dato label="Kg esperados" valor={kg(resumen.kgTotal)} />
+      <Dato label="Kg punteados" valor={kg(resumen.kgPunteados)} color={colors.success} />
+      <Dato label="Kg faltantes" valor={kg(resumen.kgFaltan)} color={resumen.kgFaltan ? colors.destructive : undefined} />
+      {creadaPor && <Dato label="Creada por" valor={creadaPor} />}
+      {cerradaPor && <Dato label="Cerrada por" valor={cerradaPor} />}
+
+      <Seccion titulo={`Por producto (${porProducto.length})`} />
+      {porProducto.map((g) => (
+        <View key={g.codigo} style={[styles.fila, !g.faltan && styles.filaPunteada]}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.producto} numberOfLines={1}>
+              {g.nombre}
+            </Text>
+            <Text style={styles.meta}>
+              {g.codigo}
+              {g.faltan ? ` · Faltan ${g.faltan} (${kg(g.kgFaltan)} kg)` : ' · Completo'}
+            </Text>
+          </View>
+          <Text style={[styles.kg, { color: g.faltan ? colors.foreground : '#15803D' }]}>
+            {g.punteadas}/{g.total}
+          </Text>
+        </View>
+      ))}
+    </>
+  );
 
   return (
     <>
-      <ScrollView style={styles.listaBox} contentContainerStyle={{ paddingBottom: 12 }}>
-        <Seccion titulo="Resumen" />
-        <Dato label="Canastillas esperadas" valor={`${resumen.total}`} />
-        <Dato label="Punteadas" valor={`${resumen.punteadas}`} color={colors.success} />
-        <Dato label="Faltan por puntear" valor={`${resumen.faltan}`} color={resumen.faltan ? colors.destructive : colors.success} />
-        {resumen.salieron > 0 && <Dato label="Salieron (despacho / traslado)" valor={`${resumen.salieron}`} />}
-        <Dato label="Kg esperados" valor={kg(resumen.kgTotal)} />
-        <Dato label="Kg punteados" valor={kg(resumen.kgPunteados)} color={colors.success} />
-        <Dato label="Kg faltantes" valor={kg(resumen.kgFaltan)} color={resumen.kgFaltan ? colors.destructive : undefined} />
-        {creadaPor && <Dato label="Creada por" valor={creadaPor} />}
-        {cerradaPor && <Dato label="Cerrada por" valor={cerradaPor} />}
-
-        <Seccion titulo={`Por producto (${porProducto.length})`} />
-        {porProducto.map((g) => (
-          <View key={g.codigo} style={[styles.fila, !g.faltan && styles.filaPunteada]}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.producto} numberOfLines={1}>
-                {g.nombre}
-              </Text>
-              <Text style={styles.meta}>
-                {g.codigo}
-                {g.faltan ? ` · Faltan ${g.faltan} (${kg(g.kgFaltan)} kg)` : ' · Completo'}
-              </Text>
-            </View>
-            <Text style={[styles.kg, { color: g.faltan ? colors.foreground : '#15803D' }]}>
-              {g.punteadas}/{g.total}
-            </Text>
-          </View>
-        ))}
-
-        <Seccion titulo={`Canastillas faltantes (${faltantes.length})`} />
-        {faltantes.length ? (
-          faltantes.map((i) => <FilaCanastilla key={i.id} item={i} />)
-        ) : (
-          <Text style={styles.vacio}>{resumen.total ? 'No falta ninguna canastilla.' : 'Sin canastillas.'}</Text>
-        )}
-
-        {salieron.length > 0 && (
-          <>
-            <Seccion titulo={`Salieron del inventario (${salieron.length})`} />
-            {salieron.map((i) => (
-              <FilaCanastilla key={i.id} item={i} />
-            ))}
-          </>
-        )}
-      </ScrollView>
+      <FlatList
+        style={styles.listaBox}
+        contentContainerStyle={{ paddingBottom: 12 }}
+        data={filas}
+        keyExtractor={(f) => f.id}
+        ListHeaderComponent={encabezado}
+        initialNumToRender={12}
+        maxToRenderPerBatch={16}
+        windowSize={7}
+        removeClippedSubviews
+        renderItem={({ item: f }) =>
+          f.tipo === 'seccion' ? <Seccion titulo={f.titulo} /> : f.tipo === 'vacio' ? <Text style={styles.vacio}>{f.texto}</Text> : <FilaCanastilla item={f.item} />
+        }
+      />
 
       {activa && (
         <Button

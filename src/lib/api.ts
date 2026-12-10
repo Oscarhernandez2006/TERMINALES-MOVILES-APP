@@ -3,7 +3,7 @@ import { storage } from './storage';
 
 const SERVER_KEY = 'sigpro_api_url';
 export const DEFAULT_API_URL =
-  process.env.EXPO_PUBLIC_API_URL?.trim() || 'http://192.168.1.249/api';
+  process.env.EXPO_PUBLIC_API_URL?.trim() || 'http://operativo.grupo-santacruz.com/api';
 
 /** Normaliza la URL para que termine en /api, igual que apps/web/src/lib/api.ts. */
 export function normalizeApiUrl(raw: string): string {

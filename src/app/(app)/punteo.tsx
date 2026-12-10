@@ -2,8 +2,7 @@ import { useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { ChevronRight, Inbox, Search } from 'lucide-react-native';
-import { formatFecha } from '@/features/picking/api';
-import { formatOI, formatOP, useOrdenesPunteo } from '@/features/punteo/api';
+import { describirOrden, formatOI, useOrdenesPunteo } from '@/features/punteo/api';
 import { errorMessage } from '@/lib/api';
 import { colors, radius, shadow } from '@/lib/theme';
 
@@ -15,7 +14,7 @@ export default function PunteoOrdenesScreen() {
   const lista = (ordenes.data ?? []).filter(
     (o) =>
       !q ||
-      [formatOI(o.oiNumber), formatOP(o.productionOrder.opNumber), o.productionOrder.cliente?.concepto, o.productionOrder.cliente?.nit ?? '']
+      [formatOI(o.oiNumber), describirOrden(o), o.cliente?.concepto ?? '', o.cliente?.nit ?? '']
         .join(' ')
         .toUpperCase()
         .includes(q),
@@ -28,7 +27,7 @@ export default function PunteoOrdenesScreen() {
         <TextInput
           value={busqueda}
           onChangeText={setBusqueda}
-          placeholder="Buscar OI, OP o cliente"
+          placeholder="Buscar OI, bodega, OP o cliente"
           placeholderTextColor={colors.mutedForeground}
           style={styles.searchInput}
           autoCapitalize="characters"
@@ -76,10 +75,10 @@ export default function PunteoOrdenesScreen() {
                 </View>
                 <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
                   <Text style={styles.cliente} numberOfLines={1}>
-                    {o.productionOrder.cliente?.concepto}
+                    {o.cliente?.concepto}
                   </Text>
                   <Text style={styles.meta} numberOfLines={1}>
-                    {formatOP(o.productionOrder.opNumber)} · Proceso {formatFecha(o.productionOrder.processDate)}
+                    {describirOrden(o)}
                   </Text>
                   <View style={styles.barra}>
                     <View style={[styles.barraLlena, { width: `${pct}%`, backgroundColor: pct >= 100 ? colors.success : colors.primary }]} />

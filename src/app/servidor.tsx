@@ -46,7 +46,7 @@ export default function ServidorScreen() {
         placeholder={DEFAULT_API_URL}
         style={styles.input}
       />
-      <Text style={styles.help}>Ejemplo: 192.168.1.249 o http://192.168.1.249/api</Text>
+      <Text style={styles.help}>Ejemplo: 192.168.1.249 o http://operativo.grupo-santacruz.com/api</Text>
 
       {status && (
         <View style={[styles.status, status.ok ? styles.ok : styles.fail]}>

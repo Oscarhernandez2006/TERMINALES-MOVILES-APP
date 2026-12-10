@@ -4,10 +4,10 @@ import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-rou
 import * as Haptics from 'expo-haptics';
 import { CircleCheck, Keyboard, LoaderCircle, LockKeyhole, LogOut, ScanBarcode, TriangleAlert } from 'lucide-react-native';
 import { Button } from '@/components/Button';
-import { formatFecha, kg } from '@/features/picking/api';
+import { kg } from '@/features/picking/api';
 import {
+  describirOrden,
   formatOI,
-  formatOP,
   ordenarParaPuntear,
   punteoPorProducto,
   resumirPunteo,
@@ -219,10 +219,10 @@ function Punteo({ ordenId }: { ordenId: string }) {
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.cliente} numberOfLines={1}>
-            {o?.productionOrder.cliente?.concepto ?? (orden.isError ? 'Error' : 'Cargando…')}
+            {o?.cliente?.concepto ?? (orden.isError ? 'Error' : 'Cargando…')}
           </Text>
           <Text style={styles.meta} numberOfLines={1}>
-            {o ? `${formatOP(o.productionOrder.opNumber)} · Proceso ${formatFecha(o.productionOrder.processDate)}` : ''}
+            {o ? describirOrden(o) : ''}
           </Text>
         </View>
         {o && (

@@ -1,24 +1,62 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
-/** Orden de Inventario (O.I.): punteo de las canastillas de una orden de producción (escritorio: /orden-inventario). */
+/**
+ * Orden de Inventario (O.I.): punteo de canastillas madre. Puede ser de una orden de producción
+ * (las canastillas de esa OP) o de una **bodega** (toda la existencia de la bodega: canastillas de
+ * desposte y de acondicionamiento). Se abren en SIGPRO Web (07B Logística) o en escritorio.
+ */
 export const formatOI = (n: number) => `OI${n}`;
 export const formatOP = (n: number) => `OP${n}`;
+export const formatBodega = (b: BodegaResumen) => `${b.code} - ${b.nombre}`;
 
 type StatusOI = 'activo' | 'inactivo' | 'facturado';
+
+interface ClienteResumen {
+  id: string;
+  nit: string | null;
+  concepto: string;
+}
 
 interface OpResumen {
   id: string;
   opNumber: number;
   processDate: string;
-  cliente: { id: string; nit: string | null; concepto: string };
+  cliente: ClienteResumen;
 }
 
-export interface OrdenPunteo {
+export interface BodegaResumen {
+  id: string;
+  code: number;
+  nombre: string;
+  cliente: ClienteResumen;
+}
+
+interface OrdenBase {
   id: string;
   oiNumber: number;
   status: StatusOI;
-  productionOrder: OpResumen;
+  /** O.I. por orden de producción (null cuando es por bodega). */
+  productionOrder: OpResumen | null;
+  /** O.I. por bodega (null cuando es por OP). */
+  bodega: BodegaResumen | null;
+  cliente: ClienteResumen | null;
+  processDate: string | null;
+}
+
+const formatFechaCorta = (iso: string) => {
+  const [y, m, d] = iso.slice(0, 10).split('-');
+  return `${d}/${m}/${y}`;
+};
+
+/** Qué se puntea: "Bodega 30 - MEGATIENDA · 07/12/2026" u "OP3 · Proceso 07/12/2026". */
+export function describirOrden(o: OrdenBase) {
+  if (o.bodega) return `Bodega ${formatBodega(o.bodega)}${o.processDate ? ` · ${formatFechaCorta(o.processDate)}` : ''}`;
+  if (o.productionOrder) return `${formatOP(o.productionOrder.opNumber)} · Proceso ${formatFechaCorta(o.productionOrder.processDate)}`;
+  return '';
+}
+
+export interface OrdenPunteo extends OrdenBase {
   createdAt: string;
   creadaPor: string;
   canastillas: number;
@@ -31,6 +69,10 @@ export type EstadoCanastilla = 'punteada' | 'pendiente' | 'salio';
 export interface CanastillaPunteo {
   id: string;
   canastillaId: string;
+  /** Canastilla de desposte (OP) o de acondicionamiento (OC). */
+  tipo: 'desposte' | 'acondicionamiento';
+  /** OPn / OCn de la que salió la canastilla. */
+  orden: string;
   codigo: string;
   canastillaNumero: number;
   productoCodigo: string;
@@ -44,11 +86,7 @@ export interface CanastillaPunteo {
   salida: string | null;
 }
 
-export interface PunteoDetalle {
-  id: string;
-  oiNumber: number;
-  status: StatusOI;
-  productionOrder: OpResumen;
+export interface PunteoDetalle extends OrdenBase {
   createdAt: string;
   closedAt: string | null;
   creadaPor: string | null;

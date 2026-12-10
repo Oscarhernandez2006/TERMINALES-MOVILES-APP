@@ -5,6 +5,12 @@ const SERVER_KEY = 'sigpro_api_url';
 export const DEFAULT_API_URL =
   process.env.EXPO_PUBLIC_API_URL?.trim() || 'http://operativo.grupo-santacruz.com/api';
 
+/**
+ * Servidores anteriores (API de PLANTA / app de escritorio, ya apagada). Una terminal que
+ * los tenga guardados pasa sola al servidor predeterminado al abrir la app.
+ */
+const SERVIDORES_VIEJOS = [/^https?:\/\/192\.168\.1\.249(:80)?\/api$/i];
+
 /** Normaliza la URL para que termine en /api, igual que apps/web/src/lib/api.ts. */
 export function normalizeApiUrl(raw: string): string {
   let url = raw.trim().replace(/\/+$/, '');
@@ -20,7 +26,11 @@ export const api = axios.create({
 
 export async function loadApiUrl(): Promise<string> {
   const saved = await storage.get(SERVER_KEY);
-  const url = saved ? normalizeApiUrl(saved) : normalizeApiUrl(DEFAULT_API_URL);
+  let url = saved ? normalizeApiUrl(saved) : normalizeApiUrl(DEFAULT_API_URL);
+  if (saved && SERVIDORES_VIEJOS.some((re) => re.test(url))) {
+    url = normalizeApiUrl(DEFAULT_API_URL);
+    await storage.set(SERVER_KEY, url);
+  }
   api.defaults.baseURL = url;
   return url;
 }

@@ -31,7 +31,8 @@ jobs:
     env:
       # API a la que se conectan las terminales (variable MOBILE_API_URL en
       # Settings → Secrets and variables → Actions → Variables para cambiarla).
-      EXPO_PUBLIC_API_URL: ${{ vars.MOBILE_API_URL || 'http://192.168.1.249/api' }}
+      # Debe ser la API de SIGPRO Operativo: la vieja de PLANTA (192.168.1.249) ya no existe.
+      EXPO_PUBLIC_API_URL: ${{ vars.MOBILE_API_URL || 'http://operativo.grupo-santacruz.com/api' }}
       APP_VERSION: 1.0.${{ github.run_number }}
     steps:
       - name: Validar secrets de firma

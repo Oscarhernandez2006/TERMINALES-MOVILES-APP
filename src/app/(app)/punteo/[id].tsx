@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Keyboard as RNKeyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Keyboard as RNKeyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { CircleCheck, Keyboard, LoaderCircle, LockKeyhole, LogOut, ScanBarcode, TriangleAlert } from 'lucide-react-native';
@@ -22,7 +22,8 @@ import { colors, radius, shadow } from '@/lib/theme';
 
 type Lectura =
   | { estado: 'procesando'; codigo: string }
-  | { estado: 'ok'; codigo: string; producto: string; detalle: string }
+  | { estado: 'ok'; item: CanastillaPunteo }
+  | { estado: 'repetida'; item: CanastillaPunteo }
   | { estado: 'error'; codigo: string; mensaje: string };
 
 function vibrar(tipo: Haptics.NotificationFeedbackType) {
@@ -68,7 +69,6 @@ function Punteo({ ordenId }: { ordenId: string }) {
   );
   const itemsRef = useRef(items);
   itemsRef.current = items;
-  const filas = useMemo(() => ordenarParaPuntear(items), [items]);
   const resumen = useMemo(() => resumirPunteo(items), [items]);
 
   const enfocarScanner = useCallback(() => {
@@ -131,18 +131,17 @@ function Punteo({ ordenId }: { ordenId: string }) {
       if (!activaRef.current) throw new Error('La orden de inventario ya no está activa.');
       if (!/^[1-9]\d{7}$/.test(codigo)) throw new Error('Código no válido: pistolea la etiqueta de la canastilla (8 dígitos).');
       const enLista = itemsRef.current.find((i) => i.codigo === codigo);
-      if (localesRef.current[codigo] || enLista?.estado === 'punteada') {
-        throw new Error(`La canastilla ${codigo} ya fue punteada.`);
+      if (enLista && (localesRef.current[codigo] || enLista.estado === 'punteada')) {
+        // Ya estaba punteada: se muestra la misma etiqueta con el aviso, sin volver a marcarla.
+        setLectura({ estado: 'repetida', item: enLista });
+        vibrar(Haptics.NotificationFeedbackType.Warning);
+        return;
       }
       if (enLista?.estado === 'pendiente') {
         // Canastilla de la lista: se marca ya y el servidor confirma en segundo plano.
-        marcarLocal(codigo, new Date().toISOString());
-        setLectura({
-          estado: 'ok',
-          codigo,
-          producto: enLista.productoNombre,
-          detalle: `Canastilla #${enLista.canastillaNumero} · ${enLista.unds} und · ${kg(enLista.netoKg)} kg`,
-        });
+        const hora = new Date().toISOString();
+        marcarLocal(codigo, hora);
+        setLectura({ estado: 'ok', item: { ...enLista, estado: 'punteada', punteadaAt: hora } });
         vibrar(Haptics.NotificationFeedbackType.Success);
         puntear.mutateAsync(codigo).catch((err: unknown) => {
           // 409: otro operario ya la punteó; queda en verde igual.
@@ -154,12 +153,7 @@ function Punteo({ ordenId }: { ordenId: string }) {
       }
       setLectura({ estado: 'procesando', codigo });
       const { item } = await puntear.mutateAsync(codigo);
-      setLectura({
-        estado: 'ok',
-        codigo: item.codigo,
-        producto: item.productoNombre,
-        detalle: `Canastilla #${item.canastillaNumero} · ${item.unds} und · ${kg(item.netoKg)} kg`,
-      });
+      setLectura({ estado: 'ok', item });
       vibrar(Haptics.NotificationFeedbackType.Success);
     } catch (err) {
       fallo(codigo, err);
@@ -286,27 +280,22 @@ function Punteo({ ordenId }: { ordenId: string }) {
             </View>
           )}
 
-          {lectura && <Resultado lectura={lectura} />}
-
-          <View style={styles.listaBox}>
-            <View style={styles.encabezado}>
-              <Text style={[styles.encabezadoText, { flex: 1 }]}>Canastilla / producto</Text>
-              <Text style={styles.encabezadoText}>Kg</Text>
-            </View>
-            <FlatList
-              data={filas}
-              keyExtractor={(i) => i.id}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ flexGrow: 1 }}
-              initialNumToRender={20}
-              ListEmptyComponent={
-                <Text style={styles.vacio}>
-                  {orden.isLoading ? 'Cargando…' : orden.isError ? errorMessage(orden.error, 'No se pudo cargar la orden.') : 'La orden no tiene canastillas.'}
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12 }} keyboardShouldPersistTaps="handled">
+            {lectura ? (
+              <Resultado lectura={lectura} />
+            ) : (
+              <View style={styles.esperando}>
+                <ScanBarcode size={40} color={colors.border} />
+                <Text style={styles.esperandoText}>
+                  {orden.isLoading
+                    ? 'Cargando la orden…'
+                    : orden.isError
+                      ? errorMessage(orden.error, 'No se pudo cargar la orden.')
+                      : 'Pistolea una canastilla. Aquí aparece su etiqueta al puntearla; las que faltan están en Reporte.'}
                 </Text>
-              }
-              renderItem={({ item }) => <FilaCanastilla item={item} />}
-            />
-          </View>
+              </View>
+            )}
+          </ScrollView>
         </>
       ) : (
         <Reporte
@@ -405,15 +394,117 @@ function Resultado({ lectura }: { lectura: Lectura }) {
       </View>
     );
   }
+  const repetida = lectura.estado === 'repetida';
+  const { item } = lectura;
   return (
-    <View style={[styles.resultado, { borderColor: colors.green200, backgroundColor: colors.green50 }]}>
-      <CircleCheck size={22} color={colors.success} />
-      <View style={{ flex: 1 }}>
-        <Text style={[styles.resultadoTitle, { color: '#15803D' }]}>La etiqueta {lectura.codigo} fue punteada con éxito</Text>
-        <Text style={[styles.resultadoText, { color: '#15803D' }]} numberOfLines={2}>
-          {lectura.producto} · {lectura.detalle}
+    <View style={{ gap: 10 }}>
+      <View
+        style={[
+          styles.resultado,
+          repetida ? { borderColor: '#FDE68A', backgroundColor: '#FFFBEB' } : { borderColor: colors.green200, backgroundColor: colors.green50 },
+        ]}
+      >
+        {repetida ? <TriangleAlert size={22} color={colors.amber} /> : <CircleCheck size={22} color={colors.success} />}
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.resultadoTitle, { color: repetida ? colors.amber : '#15803D' }]}>
+            {repetida ? 'Esta canastilla ya fue punteada' : 'Canastilla punteada'}
+          </Text>
+          <Text style={[styles.resultadoText, { color: repetida ? colors.amber : '#15803D' }]}>
+            {repetida
+              ? `${item.codigo}${item.punteadaAt ? ` · ${hora(item.punteadaAt)}` : ''}${item.punteadaPor ? ` · ${item.punteadaPor}` : ''}`
+              : `${item.codigo} · ${hora(item.punteadaAt ?? new Date().toISOString())}`}
+          </Text>
+        </View>
+      </View>
+      <Etiqueta item={item} atenuada={repetida} />
+    </View>
+  );
+}
+
+const hora = (iso: string) => new Date(iso).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
+const fechaCorta = (iso: string | null) => (iso ? iso.slice(0, 10).split('-').reverse().join('/') : '—');
+
+/** Réplica de la etiqueta 6×6 que lleva la canastilla, con lo que el sistema sabe de ella. */
+function Etiqueta({ item, atenuada }: { item: CanastillaPunteo; atenuada?: boolean }) {
+  const [tiendaCodigo, ...resto] = item.tienda.split(' - ');
+  const tiendaNombre = resto.join(' - ');
+  return (
+    <View style={[styles.etiqueta, atenuada && { opacity: 0.75 }]}>
+      <View style={styles.etqFila}>
+        <View style={[styles.etqCelda, { flex: 1 }]}>
+          <Text style={styles.etqLabel}>Dep. / Tienda</Text>
+          <Text style={styles.etqGrande} numberOfLines={1} adjustsFontSizeToFit>
+            {tiendaCodigo}
+          </Text>
+        </View>
+        <View style={[styles.etqCelda, styles.etqUltima, { flex: 2.2, justifyContent: 'center' }]}>
+          <Text style={styles.etqMediano} numberOfLines={2} adjustsFontSizeToFit>
+            {tiendaNombre.toUpperCase()}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.etqBloque}>
+        <Text style={styles.etqProducto} numberOfLines={2} adjustsFontSizeToFit>
+          {item.productoNombre.toUpperCase()}
         </Text>
       </View>
+
+      <View style={styles.etqFila}>
+        <View style={[styles.etqCelda, { flex: 1 }]}>
+          <Text style={styles.etqLabel}>Lote</Text>
+          <Text style={styles.etqMediano}>{item.orden}</Text>
+        </View>
+        <View style={[styles.etqCelda, styles.etqUltima, { flex: 2, alignItems: 'center' }]}>
+          <Text style={styles.etqLabel}>Peso neto</Text>
+          <Text style={styles.etqGrande}>{item.netoKg.toFixed(2)} kg</Text>
+        </View>
+      </View>
+
+      <View style={styles.etqBloque}>
+        <Text style={styles.etqChico} numberOfLines={1} adjustsFontSizeToFit>
+          REF. {item.productoCodigo || '---'} | CANAST. {item.canastillaNumero} | UND {item.unds}
+          {item.taraKg != null ? ` | TARA ${item.taraKg.toFixed(2)} kg` : ''}
+          {item.brutoKg != null ? ` | BRUTO ${item.brutoKg.toFixed(2)} kg` : ''}
+        </Text>
+      </View>
+
+      <View style={styles.etqFila}>
+        <View style={[styles.etqCelda, { flex: 1 }]}>
+          <Text style={styles.etqLabel}>F. empaque</Text>
+          <Text style={styles.etqChico}>{fechaCorta(item.fechaEmpaque)}</Text>
+        </View>
+        <View style={[styles.etqCelda, styles.etqUltima, { flex: 1 }]}>
+          <Text style={styles.etqLabel}>Tipo</Text>
+          <Text style={styles.etqChico}>{item.tipo === 'desposte' ? 'Desposte' : 'Acondicionamiento'}</Text>
+        </View>
+      </View>
+
+      <View style={[styles.etqFila, { alignItems: 'center', borderBottomWidth: 0 }]}>
+        <View style={[styles.etqCelda, { flex: 1, alignItems: 'center' }]}>
+          <Barras codigo={item.codigo} />
+          <Text style={styles.etqCodigo}>{item.codigo}</Text>
+        </View>
+        <View style={[styles.etqCelda, styles.etqUltima, { width: 92, alignItems: 'center' }]}>
+          <Text style={styles.etqLabel}>Origen</Text>
+          <Text style={styles.etqMediano}>BOVINO</Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/** Barras decorativas derivadas de los dígitos del código (ilustración, no un Code 128 legible). */
+function Barras({ codigo }: { codigo: string }) {
+  const anchos = codigo.split('').flatMap((d) => {
+    const n = Number(d);
+    return [1 + (n % 3), 1 + ((n >> 1) % 2)];
+  });
+  return (
+    <View style={styles.barras}>
+      {anchos.map((w, i) => (
+        <View key={i} style={{ width: w, height: 34, backgroundColor: i % 2 === 0 ? '#111' : 'transparent', marginRight: 1 }} />
+      ))}
     </View>
   );
 }
@@ -578,15 +669,28 @@ const styles = StyleSheet.create({
   },
   resultadoTitle: { fontSize: 14, fontWeight: '700' },
   resultadoText: { fontSize: 13, color: colors.mutedForeground },
-  listaBox: { flex: 1, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, overflow: 'hidden' },
-  encabezado: {
-    flexDirection: 'row',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    backgroundColor: colors.muted,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
+  esperando: { alignItems: 'center', gap: 10, paddingVertical: 36, paddingHorizontal: 24 },
+  esperandoText: { textAlign: 'center', fontSize: 14, lineHeight: 20, color: colors.mutedForeground },
+  // Ilustración de la etiqueta de canastilla (misma distribución que la impresa en 6×6 cm).
+  etiqueta: {
+    borderWidth: 2,
+    borderColor: '#111',
+    borderRadius: 4,
+    backgroundColor: '#FFFFFF',
+    overflow: 'hidden',
   },
+  etqFila: { flexDirection: 'row', borderBottomWidth: 2, borderBottomColor: '#111' },
+  etqCelda: { paddingHorizontal: 8, paddingVertical: 6, borderRightWidth: 2, borderRightColor: '#111' },
+  etqUltima: { borderRightWidth: 0 },
+  etqBloque: { paddingHorizontal: 8, paddingVertical: 6, borderBottomWidth: 2, borderBottomColor: '#111' },
+  etqLabel: { fontSize: 10, fontWeight: '700', color: '#111', textTransform: 'uppercase' },
+  etqGrande: { fontSize: 26, fontWeight: '800', color: '#111', fontVariant: ['tabular-nums'] },
+  etqMediano: { fontSize: 17, fontWeight: '800', color: '#111', textAlign: 'center' },
+  etqProducto: { fontSize: 20, fontWeight: '800', color: '#111', textAlign: 'center', lineHeight: 24 },
+  etqChico: { fontSize: 12, fontWeight: '700', color: '#111', textAlign: 'center' },
+  etqCodigo: { fontSize: 13, fontWeight: '700', color: '#111', letterSpacing: 1.5, marginTop: 2, fontVariant: ['tabular-nums'] },
+  barras: { flexDirection: 'row', alignItems: 'flex-end', paddingTop: 2 },
+  listaBox: { flex: 1, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, overflow: 'hidden' },
   encabezadoText: { fontSize: 11, fontWeight: '700', color: colors.mutedForeground, textTransform: 'uppercase' },
   vacio: { padding: 24, textAlign: 'center', fontSize: 14, color: colors.mutedForeground },
   fila: {

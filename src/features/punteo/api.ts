@@ -80,6 +80,10 @@ export interface CanastillaPunteo {
   tienda: string;
   unds: number;
   netoKg: number;
+  taraKg: number | null;
+  brutoKg: number | null;
+  /** Fecha de proceso de la OP/OC (F. EMPAQUE), AAAA-MM-DD. */
+  fechaEmpaque: string | null;
   punteadaAt: string | null;
   punteadaPor?: string | null;
   estado: EstadoCanastilla;

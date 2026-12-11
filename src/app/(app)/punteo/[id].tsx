@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Keyboard as RNKeyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, FlatList, Keyboard as RNKeyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputSubmitEditingEvent } from 'react-native';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { CircleCheck, Keyboard, LoaderCircle, LockKeyhole, LogOut, ScanBarcode, TriangleAlert } from 'lucide-react-native';
@@ -26,9 +26,6 @@ type Lectura =
   | { estado: 'repetida'; item: CanastillaPunteo }
   | { estado: 'error'; codigo: string; mensaje: string };
 
-/** Códigos de etiqueta válidos: 8 dígitos (anteriores) u OP/OC + orden + estación + consecutivo (OP4130004, OP41C0003). Igual que la API. */
-const CODIGO_BARRAS_RE = /^(?:[1-9]\d{7}|O[PC]\d{1,7}[1-9]C?\d{4})$/;
-
 function vibrar(tipo: Haptics.NotificationFeedbackType) {
   if (Platform.OS !== 'web') void Haptics.notificationAsync(tipo);
 }
@@ -46,9 +43,6 @@ function Punteo({ ordenId }: { ordenId: string }) {
   const cerrar = useCerrarPunteo(ordenId);
 
   const scanner = useRef<React.ComponentRef<typeof TextInput>>(null);
-  // El campo del lector no es controlado: cada tecla que "escribe" el lector no vuelve a
-  // dibujar la pantalla (20 lecturas × ~10 caracteres en segundos la frenaban).
-  const escaneoRef = useRef('');
   const [teclado, setTeclado] = useState(false);
   const [lectura, setLectura] = useState<Lectura | null>(null);
   const [vista, setVista] = useState<'punteo' | 'reporte'>('punteo');
@@ -134,7 +128,6 @@ function Punteo({ ordenId }: { ordenId: string }) {
   async function procesar(codigo: string) {
     try {
       if (!activaRef.current) throw new Error('La orden de inventario ya no está activa.');
-      if (!CODIGO_BARRAS_RE.test(codigo)) throw new Error('Código no válido: pistolea la etiqueta de la canastilla o de un empaque.');
       const enLista = itemsRef.current.find((i) => i.codigo === codigo);
       if (enLista && (localesRef.current[codigo] || enLista.estado === 'punteada')) {
         // Ya estaba punteada: se muestra la misma etiqueta con el aviso, sin volver a marcarla.
@@ -149,8 +142,6 @@ function Punteo({ ordenId }: { ordenId: string }) {
         setLectura({ estado: 'ok', item: { ...enLista, estado: 'punteada', punteadaAt: hora } });
         vibrar(Haptics.NotificationFeedbackType.Success);
         puntear.mutateAsync(codigo).catch((err: unknown) => {
-          // 409: otro operario ya la punteó; queda en verde igual.
-          if ((err as { response?: { status?: number } }).response?.status === 409) return;
           marcarLocal(codigo, null);
           fallo(codigo, err);
         });
@@ -166,11 +157,9 @@ function Punteo({ ordenId }: { ordenId: string }) {
   }
 
   // Cada lectura se procesa de inmediato, sin esperar la respuesta de la anterior.
-  function onScan(e?: { nativeEvent?: { text?: string } }) {
-    const codigo = (e?.nativeEvent?.text ?? escaneoRef.current).trim().toUpperCase();
-    escaneoRef.current = '';
+  function onScan(event: TextInputSubmitEditingEvent) {
+    const codigo = event.nativeEvent.text.trim().toUpperCase();
     scanner.current?.clear();
-    scanner.current?.focus();
     if (codigo) void procesar(codigo);
   }
 
@@ -260,10 +249,6 @@ function Punteo({ ordenId }: { ordenId: string }) {
               {/* Recibe lo que envía el lector (DataWedge en modo teclado, con Enter al final). */}
               <TextInput
                 ref={scanner}
-                defaultValue=""
-                onChangeText={(t) => {
-                  escaneoRef.current = t;
-                }}
                 onSubmitEditing={onScan}
                 onBlur={() => {
                   if (!dialogoRef.current && vistaRef.current === 'punteo') enfocarScanner();

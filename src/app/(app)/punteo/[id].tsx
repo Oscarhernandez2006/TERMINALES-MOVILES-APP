@@ -21,6 +21,8 @@ import {
 import { errorMessage } from '@/lib/api';
 import { colors, radius, shadow } from '@/lib/theme';
 
+type Vista = 'punteo' | 'pendientes' | 'reporte';
+
 type Lectura =
   | { estado: 'procesando'; codigo: string }
   | { estado: 'ok'; item: CanastillaPunteo }
@@ -46,7 +48,7 @@ function Punteo({ ordenId }: { ordenId: string }) {
   const scanner = useRef<ScannerHandle>(null);
   const [teclado, setTeclado] = useState(false);
   const [lectura, setLectura] = useState<Lectura | null>(null);
-  const [vista, setVista] = useState<'punteo' | 'reporte'>('punteo');
+  const [vista, setVista] = useState<Vista>('punteo');
   const vistaRef = useRef(vista);
   vistaRef.current = vista;
   // Mientras hay un diálogo abierto no se le roba el foco.
@@ -92,7 +94,7 @@ function Punteo({ ordenId }: { ordenId: string }) {
     }, [enfocarScanner]),
   );
 
-  function cambiarVista(v: 'punteo' | 'reporte') {
+  function cambiarVista(v: Vista) {
     setVista(v);
     if (v === 'punteo') enfocarScanner();
     else RNKeyboard.dismiss();
@@ -218,10 +220,10 @@ function Punteo({ ordenId }: { ordenId: string }) {
       <Progreso resumen={resumen} />
 
       <View style={styles.tabs}>
-        {(['punteo', 'reporte'] as const).map((v) => (
+        {(['punteo', 'pendientes', 'reporte'] as const).map((v) => (
           <Pressable key={v} onPress={() => cambiarVista(v)} style={[styles.tab, vista === v && styles.tabActivo]}>
-            <Text style={[styles.tabText, vista === v && styles.tabTextActivo]}>
-              {v === 'punteo' ? `Punteo (${resumen.faltan} faltan)` : 'Reporte'}
+            <Text style={[styles.tabText, vista === v && styles.tabTextActivo]} numberOfLines={2}>
+              {v === 'punteo' ? 'Punteo' : v === 'pendientes' ? `Etiquetas pendientes (${resumen.faltan})` : 'Reporte'}
             </Text>
           </Pressable>
         ))}
@@ -271,12 +273,14 @@ function Punteo({ ordenId }: { ordenId: string }) {
                     ? 'Cargando la orden…'
                     : orden.isError
                       ? errorMessage(orden.error, 'No se pudo cargar la orden.')
-                      : 'Pistolea una canastilla. Aquí aparece su etiqueta al puntearla; las que faltan están en Reporte.'}
+                      : 'Pistolea una canastilla. Aquí aparece su etiqueta al puntearla; las que faltan están en Etiquetas pendientes.'}
                 </Text>
               </View>
             )}
           </ScrollView>
         </>
+      ) : vista === 'pendientes' ? (
+        <Pendientes items={items} resumen={resumen} cargando={orden.isLoading} />
       ) : (
         <Reporte
           items={items}
@@ -489,6 +493,48 @@ function Barras({ codigo }: { codigo: string }) {
   );
 }
 
+/**
+ * Etiquetas pendientes: cada canastilla que falta por puntear con su etiqueta (código de barras y
+ * datos), para buscarla físicamente. No incluye las que salieron ni las eliminadas (no se cuentan).
+ */
+function Pendientes({ items, resumen, cargando }: { items: CanastillaPunteo[]; resumen: ResumenPunteo; cargando: boolean }) {
+  const pendientes = useMemo(() => ordenarParaPuntear(items).filter((i) => i.estado === 'pendiente'), [items]);
+  return (
+    <FlatList
+      style={{ flex: 1 }}
+      contentContainerStyle={{ paddingBottom: 12, gap: 10 }}
+      data={pendientes}
+      keyExtractor={(i) => i.id}
+      ListHeaderComponent={
+        <View style={styles.pendientesHeader}>
+          <Text style={styles.pendientesTitulo}>
+            {pendientes.length} etiqueta(s) pendiente(s) · {kg(resumen.kgFaltan)} kg
+          </Text>
+          <Text style={styles.meta}>Búscalas por su código de barras y pistoléalas en Punteo.</Text>
+        </View>
+      }
+      ListEmptyComponent={
+        <View style={styles.esperando}>
+          <CircleCheck size={40} color={colors.success} />
+          <Text style={styles.esperandoText}>{cargando ? 'Cargando la orden…' : 'No falta ninguna etiqueta por puntear.'}</Text>
+        </View>
+      }
+      initialNumToRender={4}
+      maxToRenderPerBatch={6}
+      windowSize={5}
+      removeClippedSubviews
+      renderItem={({ item, index }) => (
+        <View style={{ gap: 4 }}>
+          <Text style={styles.pendienteNumero}>
+            {index + 1}. {item.codigo} · {item.productoCodigo} {item.productoNombre}
+          </Text>
+          <Etiqueta item={item} />
+        </View>
+      )}
+    />
+  );
+}
+
 type FilaReporte = { tipo: 'seccion'; id: string; titulo: string } | { tipo: 'vacio'; id: string; texto: string } | { tipo: 'canastilla'; id: string; item: CanastillaPunteo };
 
 function Reporte({
@@ -631,9 +677,12 @@ const styles = StyleSheet.create({
   barra: { height: 10, borderRadius: 5, backgroundColor: colors.muted, overflow: 'hidden' },
   barraLlena: { height: 10, borderRadius: 5 },
   tabs: { flexDirection: 'row', backgroundColor: colors.muted, borderRadius: radius.lg, padding: 3, gap: 3 },
-  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', height: 38, borderRadius: radius.md },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 38, paddingHorizontal: 4, borderRadius: radius.md },
   tabActivo: { backgroundColor: colors.card, ...shadow.sm },
-  tabText: { fontSize: 13, fontWeight: '600', color: colors.mutedForeground },
+  tabText: { fontSize: 12, fontWeight: '600', color: colors.mutedForeground, textAlign: 'center' },
+  pendientesHeader: { paddingVertical: 6, gap: 2 },
+  pendientesTitulo: { fontSize: 15, fontWeight: '700', color: colors.destructive, fontVariant: ['tabular-nums'] },
+  pendienteNumero: { fontSize: 13, fontWeight: '700', color: colors.foreground, fontVariant: ['tabular-nums'] },
   tabTextActivo: { color: colors.primary },
   scan: {
     flexDirection: 'row',

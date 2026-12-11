@@ -1,10 +1,11 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Keyboard as RNKeyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputSubmitEditingEvent } from 'react-native';
+import { Alert, FlatList, Keyboard as RNKeyboard, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { CircleCheck, Keyboard, LoaderCircle, LockKeyhole, LogOut, ScanBarcode, TriangleAlert } from 'lucide-react-native';
 import { Button } from '@/components/Button';
 import { kg } from '@/features/picking/api';
+import { ScannerInput, type ScannerHandle } from '@/features/punteo/ScannerInput';
 import {
   describirOrden,
   formatOI,
@@ -42,7 +43,7 @@ function Punteo({ ordenId }: { ordenId: string }) {
   const puntear = usePuntear(ordenId);
   const cerrar = useCerrarPunteo(ordenId);
 
-  const scanner = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const scanner = useRef<ScannerHandle>(null);
   const [teclado, setTeclado] = useState(false);
   const [lectura, setLectura] = useState<Lectura | null>(null);
   const [vista, setVista] = useState<'punteo' | 'reporte'>('punteo');
@@ -100,13 +101,7 @@ function Punteo({ ordenId }: { ordenId: string }) {
   function alternarTeclado() {
     const abrir = !teclado;
     setTeclado(abrir);
-    if (abrir) {
-      // El teclado solo aparece al volver a enfocar con showSoftInputOnFocus activo.
-      setTimeout(() => {
-        scanner.current?.blur();
-        scanner.current?.focus();
-      }, 50);
-    } else {
+    if (!abrir) {
       RNKeyboard.dismiss();
     }
   }
@@ -157,9 +152,8 @@ function Punteo({ ordenId }: { ordenId: string }) {
   }
 
   // Cada lectura se procesa de inmediato, sin esperar la respuesta de la anterior.
-  function onScan(event: TextInputSubmitEditingEvent) {
-    const codigo = event.nativeEvent.text.trim().toUpperCase();
-    scanner.current?.clear();
+  function onScan(text: string) {
+    const codigo = text.trim().toUpperCase();
     if (codigo) void procesar(codigo);
   }
 
@@ -247,23 +241,14 @@ function Punteo({ ordenId }: { ordenId: string }) {
             <View style={styles.scan}>
               <ScanBarcode size={24} color={colors.primary} />
               {/* Recibe lo que envía el lector (DataWedge en modo teclado, con Enter al final). */}
-              <TextInput
+              <ScannerInput
                 ref={scanner}
-                onSubmitEditing={onScan}
+                onScan={onScan}
                 onBlur={() => {
                   if (!dialogoRef.current && vistaRef.current === 'punteo') enfocarScanner();
                 }}
-                autoFocus
-                submitBehavior="submit"
-                showSoftInputOnFocus={teclado}
-                autoCapitalize="characters"
-                autoCorrect={false}
-                spellCheck={false}
-                returnKeyType="done"
-                placeholder="Pistolea la etiqueta de la canastilla"
-                placeholderTextColor={colors.mutedForeground}
+                showKeyboard={teclado}
                 style={styles.scanInput}
-                importantForAutofill="no"
               />
               <Pressable
                 onPress={alternarTeclado}

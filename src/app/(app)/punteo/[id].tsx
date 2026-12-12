@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Keyboard as RNKeyboard, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Keyboard as RNKeyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { CircleCheck, Keyboard, LoaderCircle, LockKeyhole, LogOut, ScanBarcode, TriangleAlert } from 'lucide-react-native';
@@ -494,44 +494,79 @@ function Barras({ codigo }: { codigo: string }) {
 }
 
 /**
- * Etiquetas pendientes: cada canastilla que falta por puntear con su etiqueta (código de barras y
- * datos), para buscarla físicamente. No incluye las que salieron ni las eliminadas (no se cuentan).
+ * Etiquetas pendientes: tabla de las canastillas que faltan por puntear (código de barras, producto,
+ * lote, unidades y peso); al tocar el código se ve la vista previa de su etiqueta. No incluye las
+ * que salieron ni las eliminadas (no se cuentan).
  */
 function Pendientes({ items, resumen, cargando }: { items: CanastillaPunteo[]; resumen: ResumenPunteo; cargando: boolean }) {
   const pendientes = useMemo(() => ordenarParaPuntear(items).filter((i) => i.estado === 'pendiente'), [items]);
+  const [vistaPrevia, setVistaPrevia] = useState<CanastillaPunteo | null>(null);
   return (
-    <FlatList
-      style={{ flex: 1 }}
-      contentContainerStyle={{ paddingBottom: 12, gap: 10 }}
-      data={pendientes}
-      keyExtractor={(i) => i.id}
-      ListHeaderComponent={
-        <View style={styles.pendientesHeader}>
-          <Text style={styles.pendientesTitulo}>
-            {pendientes.length} etiqueta(s) pendiente(s) · {kg(resumen.kgFaltan)} kg
-          </Text>
-          <Text style={styles.meta}>Búscalas por su código de barras y pistoléalas en Punteo.</Text>
+    <>
+      <View style={styles.pendientesHeader}>
+        <Text style={styles.pendientesTitulo}>
+          {pendientes.length} etiqueta(s) pendiente(s) · {kg(resumen.kgFaltan)} kg
+        </Text>
+        <Text style={styles.meta}>Toca el código de barras para ver la etiqueta.</Text>
+      </View>
+      <View style={styles.listaBox}>
+        <View style={[styles.tablaFila, styles.tablaEncabezado]}>
+          <Text style={[styles.encabezadoText, styles.colNo]}>No.</Text>
+          <Text style={[styles.encabezadoText, { flex: 1 }]}>Barcode / Producto</Text>
+          <Text style={[styles.encabezadoText, styles.colLote]}>Lote</Text>
+          <Text style={[styles.encabezadoText, styles.colUnd]}>Und</Text>
+          <Text style={[styles.encabezadoText, styles.colKg]}>Kg</Text>
         </View>
-      }
-      ListEmptyComponent={
-        <View style={styles.esperando}>
-          <CircleCheck size={40} color={colors.success} />
-          <Text style={styles.esperandoText}>{cargando ? 'Cargando la orden…' : 'No falta ninguna etiqueta por puntear.'}</Text>
-        </View>
-      }
-      initialNumToRender={4}
-      maxToRenderPerBatch={6}
-      windowSize={5}
-      removeClippedSubviews
-      renderItem={({ item, index }) => (
-        <View style={{ gap: 4 }}>
-          <Text style={styles.pendienteNumero}>
-            {index + 1}. {item.codigo} · {item.productoCodigo} {item.productoNombre}
-          </Text>
-          <Etiqueta item={item} />
-        </View>
-      )}
-    />
+        <FlatList
+          data={pendientes}
+          keyExtractor={(i) => i.id}
+          contentContainerStyle={{ paddingBottom: 12 }}
+          ListEmptyComponent={
+            <View style={styles.esperando}>
+              <CircleCheck size={40} color={colors.success} />
+              <Text style={styles.esperandoText}>{cargando ? 'Cargando la orden…' : 'No falta ninguna etiqueta por puntear.'}</Text>
+            </View>
+          }
+          initialNumToRender={16}
+          maxToRenderPerBatch={20}
+          windowSize={7}
+          removeClippedSubviews
+          renderItem={({ item, index }) => (
+            <View style={styles.tablaFila}>
+              <Text style={[styles.tablaCelda, styles.colNo, { color: colors.mutedForeground }]}>{index + 1}</Text>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Pressable onPress={() => setVistaPrevia(item)} hitSlop={6} accessibilityRole="button" accessibilityLabel={`Ver la etiqueta ${item.codigo}`}>
+                  <Text style={styles.tablaBarcode} numberOfLines={1}>
+                    {item.codigo}
+                  </Text>
+                </Pressable>
+                <Text style={styles.tablaProducto} numberOfLines={1}>
+                  {item.productoCodigo} {item.productoNombre}
+                </Text>
+                <Text style={styles.meta} numberOfLines={1}>
+                  Canast. {item.canastillaNumero} · {item.tienda}
+                </Text>
+              </View>
+              <Text style={[styles.tablaCelda, styles.colLote]}>{item.orden}</Text>
+              <Text style={[styles.tablaCelda, styles.colUnd]}>{item.unds}</Text>
+              <Text style={[styles.tablaCelda, styles.colKg, { fontWeight: '700' }]}>{kg(item.netoKg)}</Text>
+            </View>
+          )}
+        />
+      </View>
+
+      <Modal visible={!!vistaPrevia} transparent animationType="fade" onRequestClose={() => setVistaPrevia(null)}>
+        <Pressable style={styles.modalFondo} onPress={() => setVistaPrevia(null)}>
+          <Pressable style={styles.modalCaja} onPress={() => {}}>
+            <ScrollView contentContainerStyle={{ gap: 12 }}>
+              <Text style={styles.modalTitulo}>Etiqueta {vistaPrevia?.codigo}</Text>
+              {vistaPrevia && <Etiqueta item={vistaPrevia} />}
+              <Button title="Cerrar" variant="primary" onPress={() => setVistaPrevia(null)} />
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </>
   );
 }
 
@@ -683,7 +718,26 @@ const styles = StyleSheet.create({
   pendientesHeader: { paddingVertical: 6, gap: 2 },
   pendientesTitulo: { fontSize: 15, fontWeight: '700', color: colors.destructive, fontVariant: ['tabular-nums'] },
   pendienteNumero: { fontSize: 13, fontWeight: '700', color: colors.foreground, fontVariant: ['tabular-nums'] },
-  tabTextActivo: { color: colors.primary },
+  tablaFila: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  tablaEncabezado: { backgroundColor: colors.muted, paddingVertical: 8 },
+  tablaCelda: { fontSize: 13, color: colors.foreground, fontVariant: ['tabular-nums'] },
+  tablaBarcode: { fontSize: 14, fontWeight: '700', color: colors.primary, textDecorationLine: 'underline', fontVariant: ['tabular-nums'] },
+  tablaProducto: { fontSize: 12, fontWeight: '600', color: colors.foreground, textTransform: 'uppercase', marginTop: 1 },
+  colNo: { width: 24 },
+  colLote: { width: 44, textAlign: 'center' },
+  colUnd: { width: 30, textAlign: 'center' },
+  colKg: { width: 54, textAlign: 'right' },
+  modalFondo: { flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'center', padding: 14 },
+  modalCaja: { maxHeight: '92%', backgroundColor: colors.background, borderRadius: radius.xl, padding: 12 },
+  modalTitulo: { fontSize: 16, fontWeight: '700', color: colors.foreground, fontVariant: ['tabular-nums'] },  tabTextActivo: { color: colors.primary },
   scan: {
     flexDirection: 'row',
     alignItems: 'center',

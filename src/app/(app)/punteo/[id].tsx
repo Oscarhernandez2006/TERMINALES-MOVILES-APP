@@ -2,7 +2,7 @@ import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, Keyboard as RNKeyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { CircleCheck, Keyboard, LoaderCircle, LockKeyhole, LogOut, ScanBarcode, TriangleAlert } from 'lucide-react-native';
+import { ArrowLeft, ChevronRight, CircleCheck, Keyboard, LoaderCircle, LockKeyhole, LogOut, ScanBarcode, TriangleAlert } from 'lucide-react-native';
 import { Button } from '@/components/Button';
 import { kg } from '@/features/picking/api';
 import { ScannerInput, type ScannerHandle } from '@/features/punteo/ScannerInput';
@@ -590,6 +590,12 @@ function Reporte({
   onCerrar: () => void;
 }) {
   const porProducto = useMemo(() => punteoPorProducto(items), [items]);
+  const [productoSeleccionado, setProductoSeleccionado] = useState<{ codigo: string; nombre: string } | null>(null);
+  const canastillasProducto = useMemo(
+    () => productoSeleccionado ? ordenarParaPuntear(items.filter((i) => i.productoCodigo === productoSeleccionado.codigo)) : [],
+    [items, productoSeleccionado],
+  );
+  const resumenProducto = useMemo(() => resumirPunteo(canastillasProducto), [canastillasProducto]);
   // Las canastillas van en una lista virtualizada: con cientos de faltantes, dibujarlas todas de
   // una vez (ScrollView + map) tardaba varios segundos al abrir la pestaña.
   const filas = useMemo<FilaReporte[]>(() => {
@@ -620,7 +626,13 @@ function Reporte({
 
       <Seccion titulo={`Por producto (${porProducto.length})`} />
       {porProducto.map((g) => (
-        <View key={g.codigo} style={[styles.fila, !g.faltan && styles.filaPunteada]}>
+        <Pressable
+          key={g.codigo}
+          style={({ pressed }) => [styles.fila, !g.faltan && styles.filaPunteada, pressed && { opacity: 0.7 }]}
+          onPress={() => setProductoSeleccionado({ codigo: g.codigo, nombre: g.nombre })}
+          accessibilityRole="button"
+          accessibilityLabel={`Ver canastillas de ${g.nombre}, ${g.punteadas} de ${g.total} punteadas`}
+        >
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.producto} numberOfLines={1}>
               {g.nombre}
@@ -633,7 +645,8 @@ function Reporte({
           <Text style={[styles.kg, { color: g.faltan ? colors.foreground : '#15803D' }]}>
             {g.punteadas}/{g.total}
           </Text>
-        </View>
+          <ChevronRight size={20} color={colors.mutedForeground} />
+        </Pressable>
       ))}
     </>
   );
@@ -664,6 +677,66 @@ function Reporte({
           loading={cerrando}
         />
       )}
+      <Modal visible={!!productoSeleccionado} transparent animationType="slide" onRequestClose={() => setProductoSeleccionado(null)}>
+        <View style={styles.modalFondo}>
+          <View style={styles.detalleProducto}>
+            <View style={styles.detalleCabecera}>
+              <Pressable
+                onPress={() => setProductoSeleccionado(null)}
+                style={styles.detalleVolver}
+                accessibilityRole="button"
+                accessibilityLabel="Volver al reporte"
+              >
+                <ArrowLeft size={22} color={colors.primary} />
+                <Text style={styles.detalleVolverText}>Volver</Text>
+              </Pressable>
+              <Text style={styles.detalleTitulo}>Canastillas del producto</Text>
+              <Text style={styles.detalleNombre}>{productoSeleccionado?.nombre}</Text>
+              <Text style={styles.meta}>Código {productoSeleccionado?.codigo}</Text>
+              <View style={styles.detalleResumen}>
+                <Text style={[styles.detalleResumenText, { color: colors.success }]}>{resumenProducto.punteadas} punteadas</Text>
+                <Text style={[styles.detalleResumenText, { color: colors.amber }]}>{resumenProducto.faltan} pendientes</Text>
+                {resumenProducto.salieron > 0 && <Text style={styles.detalleResumenText}>{resumenProducto.salieron} salieron</Text>}
+              </View>
+              {resumenProducto.salieron > 0 && <Text style={styles.meta}>Las canastillas que salieron no cuentan en el avance.</Text>}
+            </View>
+            <FlatList
+              data={canastillasProducto}
+              keyExtractor={(item) => item.id}
+              contentContainerStyle={styles.detalleLista}
+              ListEmptyComponent={<Text style={styles.vacio}>No hay canastillas para este producto.</Text>}
+              initialNumToRender={12}
+              maxToRenderPerBatch={16}
+              windowSize={7}
+              renderItem={({ item }) => {
+                const punteada = item.estado === 'punteada';
+                const salio = item.estado === 'salio';
+                const color = punteada ? colors.success : salio ? colors.mutedForeground : colors.amber;
+                return (
+                  <View style={styles.detalleCanastilla}>
+                    <View style={styles.detalleFila}>
+                      <Text style={styles.detalleNumero}>Canastilla #{item.canastillaNumero}</Text>
+                      <View style={[styles.detalleEstado, { backgroundColor: punteada ? colors.green50 : salio ? colors.muted : '#FFFBEB' }]}>
+                        <Text style={[styles.detalleEstadoText, { color }]}>{punteada ? 'Punteada' : salio ? 'Salió' : 'Pendiente'}</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.detalleCodigo}>Código {item.codigo}</Text>
+                    <Text style={styles.detalleInfo}>Lote {item.orden} · {item.unds} und · {kg(item.netoKg)} kg</Text>
+                    <Text style={styles.detalleInfo}>{item.tienda}</Text>
+                    {punteada && (item.punteadaAt || item.punteadaPor) ? (
+                      <Text style={styles.detalleInfo}>
+                        Punteada{item.punteadaAt ? ` · ${fechaCorta(item.punteadaAt)} ${hora(item.punteadaAt)}` : ''}{item.punteadaPor ? ` · ${item.punteadaPor}` : ''}
+                      </Text>
+                    ) : salio && item.salida ? (
+                      <Text style={styles.detalleInfo}>Salida: {item.salida}</Text>
+                    ) : null}
+                  </View>
+                );
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
     </>
   );
 }
@@ -738,6 +811,22 @@ const styles = StyleSheet.create({
   modalFondo: { flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'center', padding: 14 },
   modalCaja: { maxHeight: '92%', backgroundColor: colors.background, borderRadius: radius.xl, padding: 12 },
   modalTitulo: { fontSize: 16, fontWeight: '700', color: colors.foreground, fontVariant: ['tabular-nums'] },  tabTextActivo: { color: colors.primary },
+  detalleProducto: { height: '90%', backgroundColor: colors.background, borderRadius: radius.xl, overflow: 'hidden' },
+  detalleCabecera: { padding: 14, gap: 4, backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border },
+  detalleVolver: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 5, minHeight: 44, paddingRight: 14 },
+  detalleVolverText: { color: colors.primary, fontSize: 15, fontWeight: '700' },
+  detalleTitulo: { color: colors.mutedForeground, fontSize: 12, fontWeight: '700', textTransform: 'uppercase' },
+  detalleNombre: { color: colors.foreground, fontSize: 18, fontWeight: '700' },
+  detalleResumen: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 6 },
+  detalleResumenText: { color: colors.mutedForeground, fontSize: 12, fontWeight: '700' },
+  detalleLista: { padding: 12, gap: 8, paddingBottom: 24 },
+  detalleCanastilla: { padding: 12, gap: 4, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.card },
+  detalleFila: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  detalleNumero: { color: colors.foreground, fontSize: 16, fontWeight: '700', flexShrink: 1 },
+  detalleEstado: { borderRadius: radius.md, paddingHorizontal: 8, paddingVertical: 4 },
+  detalleEstadoText: { fontSize: 12, fontWeight: '700' },
+  detalleCodigo: { color: colors.primary, fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  detalleInfo: { color: colors.mutedForeground, fontSize: 13 },
   scan: {
     flexDirection: 'row',
     alignItems: 'center',
